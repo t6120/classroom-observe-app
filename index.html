@@ -522,13 +522,20 @@ async function runStats() {
     Object.keys(d.p || {}).forEach(b => r.pos[b] = (r.pos[b] || 0) + 1);
   }));
   lastRows = Object.values(R);
-  const th = [...NEG, ...POS].map(b => `<th>${esc(b)}</th>`).join('');
+  const th = [
+    ...NEG.map(b => `<th style="color:#dc2626">${esc(b)}</th>`),
+    ...POS.map(b => `<th style="color:#16a34a">${esc(b)}</th>`)
+  ].join('');
   const body = lastRows.map(r => {
     const negCells = NEG.map(b => {
       const x = r.neg[b];
-      return `<td>${x ? x.all + (x.H ? `<br><small>重${x.H}</small>` : '') : 0}</td>`;
+      const color = x && x.all ? 'color:#dc2626;font-weight:700' : 'color:#9ca3af';
+      return `<td style="${color}">${x && x.all ? x.all + (x.H ? `<br><small>重${x.H}</small>` : '') : ''}</td>`;
     }).join('');
-    const posCells = POS.map(b => `<td>${r.pos[b] || 0}</td>`).join('');
+    const posCells = POS.map(b => {
+      const v = r.pos[b] || 0;
+      return `<td style="color:#16a34a;font-weight:700">${v || ''}</td>`;
+    }).join('');
     return `<tr><td>${esc(r.no)}</td><td>${esc(r.name)}</td><td>${r.abs}</td>${negCells}${posCells}</tr>`;
   }).join('');
   $('statsOut').innerHTML = `<p class="muted">${from} ～ ${to}，共 ${sess.length} 筆紀錄</p>
