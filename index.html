@@ -71,6 +71,7 @@ th,td:nth-child(2){text-align:left}
     <button class="ghost" id="editBtn" onclick="toggleEdit()">排座位</button>
     <button class="ghost" onclick="openClassDlg()">班級設定</button>
     <button class="ghost" onclick="openStats()">統計</button>
+    <button class="ghost" onclick="openPhotoDlg()">拍照換座位</button>
     <span class="muted" id="summary" style="flex:2"></span>
   </div>
   <div id="hint" class="muted" style="padding:0 12px"></div>
@@ -109,6 +110,21 @@ th,td:nth-child(2){text-align:left}
   <div class="bar"><button onclick="saveClass()">儲存</button></div>
 </div>
 
+<!-- 拍照換座位 -->
+<div id="photoDlg" class="sheet hidden">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <h3 style="margin:0">拍照換座位</h3>
+    <button class="ghost" onclick="$('photoDlg').classList.add('hidden')">關閉</button>
+  </div>
+  <p class="muted">拍一張座位表照片（光線要夠、整張表都在畫面內）。照片只在手機上辨識，不上傳、不保存。</p>
+  <input type="file" id="photoFile" accept="image/*" capture="environment">
+  <div class="bar"><button onclick="recognize()">開始辨識</button></div>
+  <p id="photoStatus" class="muted"></p>
+  <label>辨識結果（每行一列，座號用空格分開，可直接修改）</label>
+  <textarea id="photoText" rows="8"></textarea>
+  <div class="bar"><button onclick="applySeats()">套用座位</button></div>
+</div>
+
 <!-- 統計 -->
 <div id="statsDlg" class="sheet hidden">
   <div style="display:flex;justify-content:space-between;align-items:center">
@@ -124,6 +140,7 @@ th,td:nth-child(2){text-align:left}
 <script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-app-compat.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-auth-compat.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script>
 /* ===== 設定：請換成你自己的 Firebase 設定與 Email ===== */
 const firebaseConfig = {
@@ -390,6 +407,77 @@ async function saveClass() {
 
   $('classDlg').classList.add('hidden');
   pendingCls = name;
+}
+
+/* ---------- 拍照換座位 ---------- */
+function openPhotoDlg() {
+  $('photoFile').value = '';
+  $('photoText').value = '';
+  $('photoStatus').textContent = '';
+  $('photoDlg').classList.remove('hidden');
+}
+
+async function recognize() {
+  const f = $('photoFile').files[0];
+  if (!f) return alert('請先拍照或選擇照片');
+  const c = classes.find(x => x.id === $('cls').value);
+  if (!c) return;
+  $('photoStatus').textContent = '辨識中，第一次使用會下載語言資料，比較久，請耐心等候…';
+  try {
+    const { data } = await Tesseract.recognize(f, 'chi_tra+eng', {
+      logger: m => { if (m.status === 'recognizing text') $('photoStatus').textContent = '辨識中 ' + Math.round(m.progress * 100) + '%'; }
+    });
+    const ids = new Set(roster.map(s => String(s.id)));
+    const items = [];
+    (data.words || []).forEach(w => {
+      const b = w.bbox, h = b.y1 - b.y0;
+      (w.text.match(/\d{1,2}/g) || []).forEach(num => {
+        const n = num.padStart(2, '0');
+        if (ids.has(n)) items.push({ n, x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, h });
+      });
+    });
+    items.sort((a, b) => a.y - b.y);
+    const rowsArr = [];
+    items.forEach(it => {
+      const last = rowsArr[rowsArr.length - 1];
+      if (last && Math.abs(last.y - it.y) < it.h * 0.8) last.items.push(it);
+      else rowsArr.push({ y: it.y, items: [it] });
+    });
+    $('photoText').value = rowsArr.map(r => r.items.sort((a, b) => a.x - b.x).map(i => i.n).join(' ')).join('\n');
+    $('photoStatus').textContent = `找到 ${rowsArr.length} 列（應為 ${c.rows} 列）。請對照照片核對每個座號，有錯就直接改，再按「套用座位」。`;
+  } catch (e) {
+    $('photoStatus').textContent = '辨識失敗：' + e.message;
+  }
+}
+
+async function applySeats() {
+  const c = classes.find(x => x.id === $('cls').value);
+  if (!c) return;
+  const lines = $('photoText').value.split('\n').map(l => l.trim()).filter(Boolean);
+  const ids = new Set(roster.map(s => String(s.id)));
+  const seen = new Set(), plan = [];
+  let err = '';
+  if (lines.length !== c.rows) err = `共 ${lines.length} 列，應為 ${c.rows} 列`;
+  lines.forEach((l, ri) => {
+    const nums = l.split(/\s+/).map(x => x.padStart(2, '0'));
+    if (!err && nums.length !== c.cols) err = `第 ${ri + 1} 列有 ${nums.length} 個座號，應為 ${c.cols} 個`;
+    nums.forEach((n, ci) => {
+      if (!err && !ids.has(n)) err = `座號 ${n} 不在名單裡`;
+      if (!err && seen.has(n)) err = `座號 ${n} 重複出現`;
+      seen.add(n);
+      plan.push({ id: n, r: ri, c: ci });
+    });
+  });
+  if (!err) {
+    const missing = [...ids].filter(id => !seen.has(id));
+    if (missing.length) err = `缺少座號：${missing.join('、')}`;
+  }
+  if (err) return alert(err);
+  const ref = db.collection('classes').doc(c.id).collection('students');
+  const bt = db.batch();
+  plan.forEach(p => bt.update(ref.doc(p.id), { r: p.r, c: p.c }));
+  await bt.commit();
+  $('photoDlg').classList.add('hidden');
 }
 
 /* ---------- 統計 ---------- */
