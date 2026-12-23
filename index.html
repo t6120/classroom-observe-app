@@ -19,6 +19,8 @@ select,input,textarea{font:inherit;padding:8px;border:1px solid var(--line);bord
 label{display:block;font-size:13px;margin:8px 0 4px;color:#4b5563}
 .bar{display:flex;gap:8px;flex-wrap:wrap;padding:8px 12px;align-items:center}
 .bar>*{flex:1 1 110px}
+.row1>*{flex:1 1 0;min-width:0;padding:8px 4px;font-size:14px}
+.row2>*{flex:1 1 0;min-width:0;padding:10px 2px;font-size:14px}
 main{padding:4px 12px 40px}
 .grid{display:grid;gap:4px;margin-top:4px}
 .seat{background:var(--card);border:2px solid var(--line);border-radius:10px;min-height:60px;padding:4px 2px;font-size:11px;text-align:center;cursor:pointer;display:flex;flex-direction:column;justify-content:center;user-select:none;overflow:hidden}
@@ -57,7 +59,7 @@ th,td:nth-child(2){text-align:left}
     <button onclick="auth.signOut()">登出</button>
   </header>
 
-  <div class="bar">
+  <div class="bar row1">
     <select id="cls" onchange="loadCurrent()"></select>
     <input type="date" id="date" onchange="loadSession()">
     <select id="period" onchange="loadSession()">
@@ -69,13 +71,13 @@ th,td:nth-child(2){text-align:left}
     </select>
   </div>
 
-  <div class="bar">
+  <div class="bar row2">
     <button class="ghost" id="editBtn" onclick="toggleEdit()">排座位</button>
     <button class="ghost" onclick="openClassDlg()">班級設定</button>
     <button class="ghost" onclick="openStats()">統計</button>
     <button class="ghost" onclick="openPhotoDlg()">拍照換座位</button>
-    <span class="muted" id="summary" style="flex:2"></span>
   </div>
+  <div class="muted" id="summary" style="padding:0 12px"></div>
   <div id="hint" class="muted" style="padding:0 12px"></div>
 
   <main><div id="grid" class="grid"></div></main>
