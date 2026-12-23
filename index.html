@@ -352,20 +352,35 @@ async function saveClass() {
   const oldMap = {};
   old.forEach(d => oldMap[d.id] = d.data());
 
+  // 每行格式：座號 姓名 [列,欄]（列欄從 1 開始，例如 1,3 代表第 1 列第 3 欄）
   const taken = new Set(), plan = [];
+  let err = '';
   lines.forEach(l => {
-    const p = l.split(/\s+/), no = p[0], nm = p.slice(1).join(' ');
-    const o = oldMap[no];
+    const t = l.split(/\s+/), no = t[0], last = t[t.length - 1];
+    const hasSeat = t.length >= 3 && /^\d+,\d+$/.test(last);
+    const nm = (hasSeat ? t.slice(1, -1) : t.slice(1)).join(' ');
+    let r = null, c = null;
+    if (hasSeat) {
+      r = +last.split(',')[0] - 1;
+      c = +last.split(',')[1] - 1;
+      if (r < 0 || c < 0 || r >= rows || c >= cols || taken.has(r + ',' + c)) { err = err || '座位錯誤或重複：' + l; return; }
+      taken.add(r + ',' + c);
+    }
+    plan.push({ no, nm, r, c });
+  });
+  if (err) return alert(err);
+  // 沒有指定座位的學生：沿用原座位，原座位被佔用就排到空位
+  plan.forEach(p => {
+    if (p.r !== null) return;
+    const o = oldMap[p.no];
     if (o && o.r != null && o.r < rows && o.c < cols && !taken.has(o.r + ',' + o.c)) {
-      taken.add(o.r + ',' + o.c);
-      plan.push({ no, nm, r: o.r, c: o.c });
-    } else {
-      plan.push({ no, nm, r: null, c: null });
+      p.r = o.r; p.c = o.c; taken.add(o.r + ',' + o.c);
     }
   });
   const free = [];
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (!taken.has(r + ',' + c)) free.push([r, c]);
-  plan.forEach(p => { if (p.r === null) { const f = free.shift(); p.r = f[0]; p.c = f[1]; } });
+  plan.forEach(p => { if (p.r === null && free.length) { const f = free.shift(); p.r = f[0]; p.c = f[1]; } });
+  if (plan.some(p => p.r === null)) return alert('座位不足，請增加列數或欄數');
 
   const bt = db.batch();
   bt.set(ref, { name, rows, cols });
