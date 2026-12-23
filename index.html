@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2563eb">
+<link rel="manifest" href="manifest.json">
+<title>課堂觀察紀錄</title>
+<style>
+:root{--b:#2563eb;--bg:#f5f6fa;--card:#fff;--txt:#1f2937;--line:#e5e7eb;--neg:#dc2626;--pos:#16a34a;--abs:#9ca3af}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--txt);padding-bottom:env(safe-area-inset-bottom)}
+header{position:sticky;top:0;background:var(--b);color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;z-index:5}
+header h1{font-size:18px;margin:0}
+header button{background:#fff;color:var(--b);padding:6px 10px}
+button{font:inherit;border:0;border-radius:10px;padding:10px 14px;background:var(--b);color:#fff;cursor:pointer}
+button.ghost{background:#fff;color:var(--b);border:1px solid var(--b)}
+select,input,textarea{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;width:100%;background:#fff}
+label{display:block;font-size:13px;margin:8px 0 4px;color:#4b5563}
+.bar{display:flex;gap:8px;flex-wrap:wrap;padding:8px 12px;align-items:center}
+.bar>*{flex:1 1 110px}
+main{padding:4px 12px 40px}
+.grid{display:grid;gap:6px;margin-top:6px}
+.seat{background:var(--card);border:2px solid var(--line);border-radius:10px;min-height:64px;padding:6px 4px;font-size:12px;text-align:center;cursor:pointer;display:flex;flex-direction:column;justify-content:center;user-select:none;overflow:hidden}
+.seat .no{font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seat.empty{background:transparent;border-style:dashed;cursor:default}
+.seat.absent{background:#f3f4f6;color:var(--abs)}
+.seat.sel{border-color:var(--b);box-shadow:0 0 0 3px #bfdbfe}
+.seat .tags{color:var(--neg);min-height:12px;word-break:break-all;line-height:1.3}
+.seat .tags.pos{color:var(--pos)}
+.sheet{position:fixed;left:0;right:0;bottom:0;background:#fff;border-radius:16px 16px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.2);padding:16px;max-height:85vh;overflow:auto;z-index:10}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.chip{border:1px solid var(--line);background:#fff;color:var(--txt);border-radius:20px;padding:8px 12px}
+.chip.neg-l{background:#fee2e2;border-color:#fca5a5;color:#991b1b}
+.chip.neg-h{background:#dc2626;border-color:#dc2626;color:#fff}
+.chip.pos-on{background:#dcfce7;border-color:#86efac;color:#166534}
+.muted{color:#6b7280;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:center}
+th,td:nth-child(2){text-align:left}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="login" class="hidden" style="padding:60px 20px;text-align:center">
+  <h2>課堂觀察紀錄</h2>
+  <p class="muted">請使用已授權的 Google 帳號登入</p>
+  <button onclick="login()">使用 Google 登入</button>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <h1>課堂觀察紀錄</h1>
+    <button onclick="auth.signOut()">登出</button>
+  </header>
+
+  <div class="bar">
+    <select id="cls" onchange="loadCurrent()"></select>
+    <input type="date" id="date" onchange="loadSession()">
+    <select id="period" onchange="loadSession()">
+      <option value="1">第 1 節</option><option value="2">第 2 節</option>
+      <option value="3">第 3 節</option><option value="4">第 4 節</option>
+      <option value="5">第 5 節</option><option value="6">第 6 節</option>
+      <option value="7">第 7 節</option><option value="8">第 8 節</option>
+      <option value="9">第 9 節</option><option value="10">第 10 節</option>
+    </select>
+  </div>
+
+  <div class="bar">
+    <button class="ghost" id="editBtn" onclick="toggleEdit()">排座位</button>
+    <button class="ghost" onclick="openClassDlg()">班級設定</button>
+    <button class="ghost" onclick="openStats()">統計</button>
+    <span class="muted" id="summary" style="flex:2"></span>
+  </div>
+  <div id="hint" class="muted" style="padding:0 12px"></div>
+
+  <main><div id="grid" class="grid"></div></main>
+</div>
+
+<!-- 單一座位的紀錄面板 -->
+<div id="sheet" class="sheet hidden">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <h3 id="sheetTitle" style="margin:0"></h3>
+    <button class="ghost" id="closeSheet">關閉</button>
+  </div>
+  <div class="chips"><button class="chip" id="absentBtn"></button></div>
+  <div class="muted">負向行為：點一下為「輕」，再點為「重」，再點取消</div>
+  <div id="negChips" class="chips"></div>
+  <div class="muted">正向行為：點一下標記，再點取消</div>
+  <div id="posChips" class="chips"></div>
+</div>
+
+<!-- 班級設定 -->
+<div id="classDlg" class="sheet hidden">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <h3 style="margin:0">班級設定</h3>
+    <button class="ghost" onclick="$('classDlg').classList.add('hidden')">關閉</button>
+  </div>
+  <label>班級名稱（例：102）</label>
+  <input id="cName">
+  <div style="display:flex;gap:8px">
+    <div style="flex:1"><label>座位列數</label><input id="cRows" type="number" min="1" value="6"></div>
+    <div style="flex:1"><label>每列欄數</label><input id="cCols" type="number" min="1" value="6"></div>
+  </div>
+  <label>名單（每行：座號 姓名）</label>
+  <textarea id="cList" rows="8" placeholder="1 王小明&#10;2 陳小華"></textarea>
+  <p class="muted">座號相同的學生會保留原本座位，其餘依序排入空位。名單以外的學生會從名單移除（歷史紀錄保留）。</p>
+  <div class="bar"><button onclick="saveClass()">儲存</button></div>
+</div>
+
+<!-- 統計 -->
+<div id="statsDlg" class="sheet hidden">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <h3 style="margin:0">統計</h3>
+    <button class="ghost" onclick="$('statsDlg').classList.add('hidden')">關閉</button>
+  </div>
+  <div class="bar"><button class="ghost" onclick="stat(6)">近 7 天</button><button class="ghost" onclick="statMonth()">本月</button></div>
+  <div class="bar"><input type="date" id="from"><input type="date" id="to"><button onclick="runStats()">查詢</button></div>
+  <div class="bar"><button class="ghost" onclick="exportCsv()">匯出 CSV</button></div>
+  <div id="statsOut" style="overflow:auto"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-app-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-auth-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-firestore-compat.js"></script>
+<script>
+/* ===== 設定：請換成你自己的 Firebase 設定與 Email ===== */
+const firebaseConfig = {
+  apiKey: "AIzaSyAplxIwpoNBJtFdwaQot6lQbgbfcVh4Nt0",
+  authDomain: "classroom-observe.firebaseapp.com",
+  projectId: "classroom-observe",
+  storageBucket: "classroom-observe.firebasestorage.app",
+  messagingSenderId: "370698826511",
+  appId: "1:370698826511:web:dad585fa09e5f9e260847a"
+};
+const OWNER_EMAIL = "t6120@nksh.tyc.edu.tw";   // 只允許這個帳號登入
+const NEG = ["趴著睡","坐著睡","聊天","玩手機","戴耳機","玩玩具"];
+const POS = ["專心","完成作業","主動作答"];
+/* ==================================================== */
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dstr = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.toLocaleDateString('sv-SE'); };
+const today = () => dstr(0);
+
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+db.enablePersistence({ synchronizeTabs: true }).catch(() => {});  // 教室網路不穩時仍可離線記錄
+const provider = new firebase.auth.GoogleAuthProvider();
+
+let classes = [], roster = [], S = null;
+let editMode = false, swapFrom = null, openSid = null;
+let unsubR = null, unsubS = null, inited = false, pendingCls = null, lastRows = [];
+
+/* ---------- 登入 ---------- */
+function login() {
+  auth.signInWithPopup(provider).catch(() => auth.signInWithRedirect(provider));
+}
+auth.onAuthStateChanged(u => {
+  if (u && u.email !== OWNER_EMAIL) {
+    alert("此帳號未獲授權");
+    auth.signOut();
+    return;
+  }
+  $('login').classList.toggle('hidden', !!u);
+  $('app').classList.toggle('hidden', !u);
+  if (u && !inited) { inited = true; $('date').value = today(); subscribeClasses(); }
+});
+
+/* ---------- 班級與名單 ---------- */
+function subscribeClasses() {
+  db.collection('classes').onSnapshot(snap => {
+    classes = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
+    const sel = $('cls'), prev = sel.value;
+    sel.innerHTML = classes.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')
+      || '<option value="">（尚無班級）</option>';
+    sel.value = pendingCls || (classes.some(c => c.id === prev) ? prev : (classes[0] ? classes[0].id : ''));
+    pendingCls = null;
+    loadCurrent();
+  });
+}
+
+function loadCurrent() {
+  if (unsubR) unsubR();
+  if (unsubS) unsubS();
+  roster = []; S = null; swapFrom = null; openSid = null;
+  $('sheet').classList.add('hidden');
+  const cid = $('cls').value;
+  if (!cid) { render(); return; }
+  unsubR = db.collection('classes').doc(cid).collection('students').onSnapshot(snap => {
+    roster = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      .filter(s => s.active !== false)
+      .sort((a, b) => String(a.no).localeCompare(String(b.no), 'en', { numeric: true }));
+    loadSession();
+  });
+}
+
+/* ---------- 單節紀錄 ---------- */
+function loadSession() {
+  if (unsubS) unsubS();
+  const cid = $('cls').value;
+  if (!cid) { render(); return; }
+  const id = `${cid}_${$('date').value}_${$('period').value}`;
+  unsubS = db.collection('sessions').doc(id).onSnapshot(snap => {
+    S = { id, data: (snap.exists && snap.data().data) || {} };
+    render();
+  });
+}
+
+function save() {
+  if (!S) return;
+  // 同時存下當時的座位，之後座位換了也能查到當節的位置
+  const seats = {};
+  roster.forEach(s => { if (s.r != null) seats[s.id] = [s.r, s.c]; });
+  db.collection('sessions').doc(S.id).set({
+    classId: $('cls').value, date: $('date').value, period: $('period').value,
+    data: S.data, seats,
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+  });
+}
+
+function ensure(id) {
+  const d = (S.data[id] = S.data[id] || {});
+  d.n = d.n || {};
+  d.p = d.p || {};
+  return d;
+}
+
+function render() {
+  const c = classes.find(x => x.id === $('cls').value);
+  const g = $('grid');
+  if (!c) { g.innerHTML = '<p class="muted">請先按「班級設定」新增班級與名單。</p>'; $('summary').textContent = ''; return; }
+  if (!S) { g.innerHTML = '<p class="muted">載入中…</p>'; return; }
+  g.style.gridTemplateColumns = `repeat(${c.cols}, minmax(0,1fr))`;
+  const at = {};
+  roster.forEach(s => { if (s.r != null) at[s.r + ',' + s.c] = s; });
+  let html = '', absent = 0;
+  for (let r = 0; r < c.rows; r++) {
+    for (let k = 0; k < c.cols; k++) {
+      const s = at[r + ',' + k];
+      if (!s) { html += `<div class="seat empty" data-r="${r}" data-c="${k}"></div>`; continue; }
+      const d = S.data[s.id] || {};
+      if (d.a) absent++;
+      const neg = Object.entries(d.n || {}).map(([b, v]) => esc(b) + (v === 'H' ? '重' : '輕')).join(' ');
+      const pos = Object.keys(d.p || {}).map(esc).join(' ');
+      const cls = ['seat', d.a ? 'absent' : '', swapFrom && swapFrom.sid === s.id ? 'sel' : ''].join(' ');
+      html += `<div class="${cls}" data-r="${r}" data-c="${k}" data-sid="${esc(s.id)}">
+        <div class="no">${esc(s.no)} ${esc(s.name)}</div>
+        ${d.a ? '<div class="tags">缺席</div>' : ''}
+        <div class="tags">${neg}</div>
+        <div class="tags pos">${pos}</div></div>`;
+    }
+  }
+  g.innerHTML = html;
+  $('summary').textContent = `出席 ${roster.length - absent}／缺席 ${absent}`;
+  $('hint').textContent = editMode ? (swapFrom ? '請點目的座位（空位也可以）' : '排座位：先點要移動的學生') : '';
+}
+
+$('grid').onclick = e => {
+  const el = e.target.closest('.seat');
+  if (!el || !S) return;
+  if (editMode) return handleSwap(el);
+  if (el.dataset.sid) openSheet(el.dataset.sid);
+};
+
+function openSheet(id) {
+  openSid = id;
+  const s = roster.find(x => x.id === id);
+  if (!s) return;
+  const d = S.data[id] || {}, n = d.n || {}, p = d.p || {};
+  $('sheetTitle').textContent = `${s.no} ${s.name}`;
+  $('absentBtn').textContent = d.a ? '目前：缺席（點此改為出席）' : '目前：出席（點此改為缺席）';
+  $('absentBtn').className = 'chip' + (d.a ? ' neg-h' : '');
+  $('negChips').innerHTML = NEG.map(b => {
+    const v = n[b];
+    const cls = v === 'H' ? 'neg-h' : v === 'L' ? 'neg-l' : '';
+    return `<button class="chip ${cls}" data-neg="${esc(b)}">${esc(b)}${v ? ' · ' + (v === 'H' ? '重' : '輕') : ''}</button>`;
+  }).join('');
+  $('posChips').innerHTML = POS.map(b =>
+    `<button class="chip ${p[b] ? 'pos-on' : ''}" data-pos="${esc(b)}">${esc(b)}</button>`).join('');
+  $('sheet').classList.remove('hidden');
+}
+
+$('sheet').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.id === 'closeSheet') { $('sheet').classList.add('hidden'); openSid = null; return; }
+  if (!openSid || !S) return;
+  const d = ensure(openSid);
+  if (b.id === 'absentBtn') {
+    d.a = d.a ? 0 : 1;
+  } else if (b.dataset.neg) {
+    const k = b.dataset.neg, cur = d.n[k];
+    if (!cur) d.n[k] = 'L';
+    else if (cur === 'L') d.n[k] = 'H';
+    else delete d.n[k];
+  } else if (b.dataset.pos) {
+    const k = b.dataset.pos;
+    if (d.p[k]) delete d.p[k]; else d.p[k] = true;
+  } else return;
+  save();
+  openSheet(openSid);
+  render();
+};
+
+/* ---------- 排座位 ---------- */
+function toggleEdit() {
+  editMode = !editMode;
+  swapFrom = null;
+  $('editBtn').textContent = editMode ? '完成排座' : '排座位';
+  render();
+}
+
+function handleSwap(el) {
+  const r = +el.dataset.r, c = +el.dataset.c, here = el.dataset.sid || null;
+  if (!swapFrom) { if (here) { swapFrom = { sid: here }; render(); } return; }
+  if (here === swapFrom.sid) { swapFrom = null; render(); return; }
+  const a = roster.find(x => x.id === swapFrom.sid);
+  const b = here ? roster.find(x => x.id === here) : null;
+  const ar = a.r, ac = a.c;
+  a.r = r; a.c = c;
+  const changed = [a];
+  if (b) { b.r = ar; b.c = ac; changed.push(b); }
+  swapFrom = null;
+  const cid = $('cls').value, bt = db.batch();
+  changed.forEach(s => bt.update(db.collection('classes').doc(cid).collection('students').doc(s.id), { r: s.r, c: s.c }));
+  bt.commit();
+  render();
+}
+
+/* ---------- 班級設定 ---------- */
+function openClassDlg() {
+  const c = classes.find(x => x.id === $('cls').value);
+  $('cName').value = c ? c.name : '';
+  $('cRows').value = c ? c.rows : 6;
+  $('cCols').value = c ? c.cols : 6;
+  $('cList').value = c ? roster.map(s => s.no + ' ' + s.name).join('\n') : '';
+  $('classDlg').classList.remove('hidden');
+}
+
+async function saveClass() {
+  const name = $('cName').value.trim(), rows = +$('cRows').value, cols = +$('cCols').value;
+  const lines = $('cList').value.split('\n').map(x => x.trim()).filter(Boolean);
+  if (!name || !rows || !cols) return alert('請填寫班級名稱與列數、欄數');
+  if (lines.length > rows * cols) return alert(`座位只有 ${rows * cols} 個，名單有 ${lines.length} 人`);
+
+  const ref = db.collection('classes').doc(name);   // 班級代號 = 班級名稱
+  const old = await ref.collection('students').get();
+  const oldMap = {};
+  old.forEach(d => oldMap[d.id] = d.data());
+
+  const taken = new Set(), plan = [];
+  lines.forEach(l => {
+    const p = l.split(/\s+/), no = p[0], nm = p.slice(1).join(' ');
+    const o = oldMap[no];
+    if (o && o.r != null && o.r < rows && o.c < cols && !taken.has(o.r + ',' + o.c)) {
+      taken.add(o.r + ',' + o.c);
+      plan.push({ no, nm, r: o.r, c: o.c });
+    } else {
+      plan.push({ no, nm, r: null, c: null });
+    }
+  });
+  const free = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (!taken.has(r + ',' + c)) free.push([r, c]);
+  plan.forEach(p => { if (p.r === null) { const f = free.shift(); p.r = f[0]; p.c = f[1]; } });
+
+  const bt = db.batch();
+  bt.set(ref, { name, rows, cols });
+  plan.forEach(p => bt.set(ref.collection('students').doc(p.no), { no: p.no, name: p.nm, r: p.r, c: p.c, active: true }));
+  old.forEach(d => { if (!plan.some(p => p.no === d.id)) bt.delete(d.ref); });
+  await bt.commit();
+
+  $('classDlg').classList.add('hidden');
+  pendingCls = name;
+}
+
+/* ---------- 統計 ---------- */
+function openStats() { $('statsDlg').classList.remove('hidden'); stat(6); }
+function stat(n) { $('from').value = dstr(n); $('to').value = today(); runStats(); }
+function statMonth() { $('from').value = today().slice(0, 8) + '01'; $('to').value = today(); runStats(); }
+
+async function runStats() {
+  const cid = $('cls').value, from = $('from').value, to = $('to').value;
+  if (!cid || !from || !to) return;
+  const snap = await db.collection('sessions').where('classId', '==', cid).get();
+  const sess = snap.docs.map(d => d.data()).filter(s => s.date >= from && s.date <= to);
+  const R = {};
+  roster.forEach(s => R[s.id] = { no: s.no, name: s.name, abs: 0, neg: {}, pos: {} });
+  sess.forEach(ss => Object.entries(ss.data || {}).forEach(([id, d]) => {
+    const r = R[id];
+    if (!r) return;
+    if (d.a) r.abs++;
+    Object.entries(d.n || {}).forEach(([b, lv]) => {
+      const x = r.neg[b] || (r.neg[b] = { all: 0, H: 0 });
+      x.all++;
+      if (lv === 'H') x.H++;
+    });
+    Object.keys(d.p || {}).forEach(b => r.pos[b] = (r.pos[b] || 0) + 1);
+  }));
+  lastRows = Object.values(R);
+  const th = [...NEG, ...POS].map(b => `<th>${esc(b)}</th>`).join('');
+  const body = lastRows.map(r => {
+    const negCells = NEG.map(b => {
+      const x = r.neg[b];
+      return `<td>${x ? x.all + (x.H ? `<br><small>重${x.H}</small>` : '') : 0}</td>`;
+    }).join('');
+    const posCells = POS.map(b => `<td>${r.pos[b] || 0}</td>`).join('');
+    return `<tr><td>${esc(r.no)}</td><td>${esc(r.name)}</td><td>${r.abs}</td>${negCells}${posCells}</tr>`;
+  }).join('');
+  $('statsOut').innerHTML = `<p class="muted">${from} ～ ${to}，共 ${sess.length} 筆紀錄</p>
+    <table><tr><th>座號</th><th>姓名</th><th>缺席</th>${th}</tr>${body}</table>`;
+}
+
+function exportCsv() {
+  const head = ['座號', '姓名', '缺席', ...NEG.map(b => b + '(次)'), ...NEG.map(b => b + '(重次)'), ...POS];
+  const rows = lastRows.map(r => [
+    r.no, r.name, r.abs,
+    ...NEG.map(b => (r.neg[b] || { all: 0 }).all),
+    ...NEG.map(b => (r.neg[b] || { H: 0 }).H),
+    ...POS.map(b => r.pos[b] || 0)
+  ]);
+  const csv = [head, ...rows].map(line => line.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${$('cls').value}_${$('from').value}_${$('to').value}.csv`;
+  a.click();
+}
+</script>
+</body>
+</html>
