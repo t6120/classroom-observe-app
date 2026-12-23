@@ -107,7 +107,10 @@ th,td:nth-child(2){text-align:left}
   <label>名單（每行：座號 姓名）</label>
   <textarea id="cList" rows="8" placeholder="1 王小明&#10;2 陳小華"></textarea>
   <p class="muted">座號相同的學生會保留原本座位，其餘依序排入空位。名單以外的學生會從名單移除（歷史紀錄保留）。</p>
-  <div class="bar"><button onclick="saveClass()">儲存</button></div>
+  <div class="bar">
+    <button onclick="saveClass()">儲存</button>
+    <button style="background:#dc2626" onclick="deleteClass()">刪除此班級</button>
+  </div>
 </div>
 
 <!-- 拍照換座位 -->
@@ -348,6 +351,20 @@ function handleSwap(el) {
   render();
 }
 
+/* ---------- 刪除班級 ---------- */
+async function deleteClass() {
+  const cid = $('cls').value;
+  if (!cid) return alert('請先選擇要刪除的班級（在畫面上方的班級下拉選單）');
+  if (!confirm(`確定要刪除「${cid}」班嗎？名單和座位會一起刪除，無法復原。`)) return;
+  const ref = db.collection('classes').doc(cid);
+  const students = await ref.collection('students').get();
+  const bt = db.batch();
+  students.forEach(d => bt.delete(d.ref));
+  bt.delete(ref);
+  await bt.commit();
+  $('classDlg').classList.add('hidden');
+}
+
 /* ---------- 班級設定 ---------- */
 function openClassDlg() {
   const c = classes.find(x => x.id === $('cls').value);
@@ -459,9 +476,10 @@ async function applySeats() {
   let err = '';
   if (lines.length !== c.rows) err = `共 ${lines.length} 列，應為 ${c.rows} 列`;
   lines.forEach((l, ri) => {
-    const nums = l.split(/\s+/).map(x => x.padStart(2, '0'));
+    const nums = l.split(/\s+/).map(x => x === '-' ? '-' : x.padStart(2, '0'));
     if (!err && nums.length !== c.cols) err = `第 ${ri + 1} 列有 ${nums.length} 個座號，應為 ${c.cols} 個`;
     nums.forEach((n, ci) => {
+      if (n === '-') return;  // 空位
       if (!err && !ids.has(n)) err = `座號 ${n} 不在名單裡`;
       if (!err && seen.has(n)) err = `座號 ${n} 重複出現`;
       seen.add(n);
