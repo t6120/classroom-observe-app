@@ -41,6 +41,8 @@ main{padding:4px 12px 40px}
 .muted{color:#6b7280;font-size:13px}
 .seatgrid{display:grid;gap:4px;margin:8px 0}
 .seatgrid input{text-align:center;padding:8px 2px;font-size:16px;font-weight:700}
+.seatgrid input.err{background:#fee2e2;border-color:#dc2626;color:#991b1b}
+.seatgrid input.ok{background:#e5e7eb;color:#4b5563}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:center}
 th,td:nth-child(2){text-align:left}
@@ -486,18 +488,24 @@ async function saveSeatInputs() {
   const c = classes.find(x => x.id === $('cls').value);
   if (!c) return;
   const ids = new Set(roster.map(s => String(s.id)));
-  const seen = new Map(), plan = [], errs = [];
-  document.querySelectorAll('#seatGrid input').forEach(inp => {
+  const seen = new Map(), seenInp = new Map(), plan = [], errs = [], bad = [];
+  const inputs = [...document.querySelectorAll('#seatGrid input')];
+  inputs.forEach(inp => inp.classList.remove('err', 'ok'));
+  inputs.forEach(inp => {
     const v = inp.value.trim();
     if (!v) return;
     const no = v.padStart(2, '0');
     const where = `第 ${+inp.dataset.r + 1} 列第 ${+inp.dataset.c + 1} 欄`;
-    if (!ids.has(no)) return errs.push(`${where}：座號 ${v} 不在名單內`);
-    if (seen.has(no)) return errs.push(`座號 ${no} 重複：${seen.get(no)} 和 ${where}`);
+    if (!ids.has(no)) { bad.push(inp); return errs.push(`${where}：座號 ${v} 不在名單內`); }
+    if (seen.has(no)) { bad.push(inp, seenInp.get(no)); return errs.push(`座號 ${no} 重複：${seen.get(no)} 和 ${where}`); }
     seen.set(no, where);
-    plan.push({ id: no, r: +inp.dataset.r, c: +inp.dataset.c });
+    seenInp.set(no, inp);
+    plan.push({ id: no, r: +inp.dataset.r, c: +inp.dataset.c, inp });
   });
-  if (errs.length) return alert('有問題，尚未儲存：\n' + errs.join('\n'));
+  // 紅色：有錯誤或重複的格子；灰色：座號正確的格子
+  bad.forEach(inp => inp.classList.add('err'));
+  plan.forEach(p => { if (!bad.includes(p.inp)) p.inp.classList.add('ok'); });
+  if (errs.length) return alert('有問題，尚未儲存（紅色格子請修改）：\n' + errs.join('\n'));
   const missing = roster.map(s => String(s.id)).filter(id => !seen.has(id));
   if (missing.length && !confirm(`還有 ${missing.length} 位學生沒有座位（座號：${missing.join('、')}）。這些學生會變成未排座位，要儲存嗎？`)) return;
   const ref = db.collection('classes').doc(c.id).collection('students');
