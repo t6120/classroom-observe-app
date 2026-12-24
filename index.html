@@ -122,13 +122,13 @@ th,td:nth-child(2){text-align:left}
 
 <!-- 拍照換座位 -->
 <div id="photoDlg" class="sheet hidden">
-  <div style="display:flex;justify-content:space-between;align-items:center">
-    <h3 style="margin:0">輸入座位</h3>
-    <button class="ghost" onclick="$('photoDlg').classList.add('hidden')">關閉</button>
-  </div>
+  <h3 style="margin:0">輸入座位</h3>
   <p class="muted">在每一格輸入座號（兩位數）。空格代表空位。按「儲存」時會檢查有沒有重複或不在名單的座號。</p>
   <div id="seatGrid" class="seatgrid"></div>
-  <div class="bar"><button onclick="saveSeatInputs()">儲存</button></div>
+  <div class="bar">
+    <button class="ghost" onclick="$('photoDlg').classList.add('hidden')">關閉</button>
+    <button onclick="saveSeatInputs()">儲存</button>
+  </div>
 </div>
 
 <!-- 統計 -->
@@ -462,11 +462,7 @@ async function saveClass() {
 function openPhotoDlg() {
   const c = classes.find(x => x.id === $('cls').value);
   if (!c) return alert('請先選擇班級');
-  // 每一格做成一個輸入框，已有座號的先填好
-  const cur = Array.from({ length: c.rows }, () => Array(c.cols).fill(''));
-  roster.forEach(s => {
-    if (s.r != null && s.r < c.rows && s.c < c.cols) cur[s.r][s.c] = String(s.id).padStart(2, '0');
-  });
+  // 每一格做成空白的輸入框
   const box = $('seatGrid');
   box.style.gridTemplateColumns = `repeat(${c.cols}, 1fr)`;
   box.innerHTML = '';
@@ -476,7 +472,7 @@ function openPhotoDlg() {
       inp.inputMode = 'numeric';
       inp.maxLength = 2;
       inp.placeholder = '空';
-      inp.value = cur[r][k];
+      inp.value = '';
       inp.dataset.r = r;
       inp.dataset.c = k;
       box.appendChild(inp);
