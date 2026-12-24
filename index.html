@@ -289,8 +289,24 @@ $('grid').onclick = e => {
   const el = e.target.closest('.seat');
   if (!el || !S) return;
   if (editMode) return handleSwap(el);
-  if (el.dataset.sid) openSheet(el.dataset.sid);
+  if (el.dataset.sid) return openSheet(el.dataset.sid);
+  fillSeat(+el.dataset.r, +el.dataset.c);  // 點空位 → 輸入座號
 };
+
+// 只能填空位：輸入座號，把學生放到這個空位（若原本有座位，原座位會變成空的）
+function fillSeat(r, c) {
+  const input = prompt(`第 ${r + 1} 列第 ${c + 1} 欄要放哪位學生？請輸入座號（例如 05）`);
+  if (input === null) return;
+  const no = input.trim().padStart(2, '0');
+  const s = roster.find(x => x.id === no);
+  if (!s) return alert(`找不到座號 ${no}`);
+  if (roster.some(x => x.r === r && x.c === c)) return alert('這個位置已經有人，只能填空位');
+  s.r = r; s.c = c;
+  const cid = $('cls').value;
+  db.collection('classes').doc(cid).collection('students').doc(s.id).update({ r, c })
+    .then(render)
+    .catch(e => alert('儲存失敗：' + e.message));
+}
 
 function openSheet(id) {
   openSid = id;
