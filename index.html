@@ -125,7 +125,7 @@ th,td:nth-child(2){text-align:left}
     <button class="ghost" onclick="$('photoDlg').classList.add('hidden')">關閉</button>
   </div>
   <p class="muted">拍一張座位表照片（光線要夠、整張表都在畫面內）。照片只在手機上辨識，不上傳、不保存。</p>
-  <input type="file" id="photoFile" accept="image/*" capture="environment">
+  <input type="file" id="photoFile" accept="image/*">
   <div class="bar"><button onclick="recognize()">開始辨識</button></div>
   <p id="photoStatus" class="muted"></p>
   <label>辨識結果（每行一列，座號用空格分開，可直接修改）</label>
@@ -452,6 +452,19 @@ function openPhotoDlg() {
   $('photoDlg').classList.remove('hidden');
 }
 
+// 先放大並轉成黑白、加強對比，讓手機照片的數字比較好辨識
+async function prepImage(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(2, 2400 / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(bmp.width * scale);
+  cv.height = Math.round(bmp.height * scale);
+  const ctx = cv.getContext('2d');
+  ctx.filter = 'grayscale(1) contrast(1.6)';
+  ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+  return cv;
+}
+
 async function recognize() {
   const f = $('photoFile').files[0];
   if (!f) return alert('請先拍照或選擇照片');
@@ -459,9 +472,13 @@ async function recognize() {
   if (!c) return;
   $('photoStatus').textContent = '辨識中，第一次使用會下載語言資料，比較久，請耐心等候…';
   try {
-    const { data } = await Tesseract.recognize(f, 'chi_tra+eng', {
+    const img = await prepImage(f);
+    const worker = await Tesseract.createWorker('chi_tra+eng', 1, {
       logger: m => { if (m.status === 'recognizing text') $('photoStatus').textContent = '辨識中 ' + Math.round(m.progress * 100) + '%'; }
     });
+    await worker.setParameters({ tessedit_pageseg_mode: '11' });
+    const { data } = await worker.recognize(img);
+    await worker.terminate();
     const ids = new Set(roster.map(s => String(s.id)));
     const items = [];
     (data.words || []).forEach(w => {
