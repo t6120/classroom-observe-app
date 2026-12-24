@@ -465,6 +465,18 @@ async function prepImage(file) {
   return cv;
 }
 
+// 座號正規化：去掉點號等符號，並統一成兩位數（例如 "01." → "01"、"7" → "07"）
+function normNo(s) {
+  const d = String(s).replace(/\D/g, '');
+  return d ? String(parseInt(d, 10)).padStart(2, '0') : '';
+}
+// 正規化座號 → 名單的文件 id（找得到對應學生才會收錄）
+function seatKeyMap() {
+  const m = {};
+  roster.forEach(s => { const k = normNo(s.id); if (k) m[k] = s.id; });
+  return m;
+}
+
 async function recognize() {
   const f = $('photoFile').files[0];
   if (!f) return alert('請先拍照或選擇照片');
@@ -479,15 +491,17 @@ async function recognize() {
     await worker.setParameters({ tessedit_pageseg_mode: '11' });
     const { data } = await worker.recognize(img);
     await worker.terminate();
-    const ids = new Set(roster.map(s => String(s.id)));
-    const items = [];
+    const keyMap = seatKeyMap();
+    const best = {};  // 同一座號只留信心度最高的一筆，減少雜訊造成的重複
     (data.words || []).forEach(w => {
-      const b = w.bbox, h = b.y1 - b.y0;
+      const b = w.bbox, h = b.y1 - b.y0, conf = w.confidence || 0;
       (w.text.match(/\d{1,2}/g) || []).forEach(num => {
-        const n = num.padStart(2, '0');
-        if (ids.has(n)) items.push({ n, x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, h });
+        const k = normNo(num);
+        if (!keyMap[k]) return;
+        if (!best[k] || conf > best[k].conf) best[k] = { n: k, id: keyMap[k], x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, h, conf };
       });
     });
+    const items = Object.values(best);
     items.sort((a, b) => a.y - b.y);
     const rowsArr = [];
     items.forEach(it => {
@@ -506,23 +520,23 @@ async function applySeats() {
   const c = classes.find(x => x.id === $('cls').value);
   if (!c) return;
   const lines = $('photoText').value.split('\n').map(l => l.trim()).filter(Boolean);
-  const ids = new Set(roster.map(s => String(s.id)));
+  const keyMap = seatKeyMap();  // 正規化座號 → 名單文件 id
   const seen = new Set(), plan = [];
   let err = '';
   if (lines.length !== c.rows) err = `共 ${lines.length} 列，應為 ${c.rows} 列`;
   lines.forEach((l, ri) => {
-    const nums = l.split(/\s+/).map(x => x === '-' ? '-' : x.padStart(2, '0'));
+    const nums = l.split(/\s+/).map(x => x === '-' ? '-' : normNo(x));
     if (!err && nums.length !== c.cols) err = `第 ${ri + 1} 列有 ${nums.length} 個座號，應為 ${c.cols} 個`;
     nums.forEach((n, ci) => {
       if (n === '-') return;  // 空位
-      if (!err && !ids.has(n)) err = `座號 ${n} 不在名單裡`;
+      if (!err && !keyMap[n]) err = `座號 ${n} 不在名單裡`;
       if (!err && seen.has(n)) err = `座號 ${n} 重複出現`;
       seen.add(n);
-      plan.push({ id: n, r: ri, c: ci });
+      plan.push({ id: keyMap[n], r: ri, c: ci });
     });
   });
   if (!err) {
-    const missing = [...ids].filter(id => !seen.has(id));
+    const missing = Object.keys(keyMap).filter(k => !seen.has(k));
     if (missing.length) err = `缺少座號：${missing.join('、')}`;
   }
   if (err) return alert(err);
