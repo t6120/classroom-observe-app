@@ -39,6 +39,8 @@ main{padding:4px 12px 40px}
 .chip.pos-on{background:#dcfce7;border-color:#86efac;color:#166534}
 .chip.mid-on{background:#dbeafe;border-color:#93c5fd;color:#1e40af}
 .muted{color:#6b7280;font-size:13px}
+.seatgrid{display:grid;gap:4px;margin:8px 0}
+.seatgrid input{text-align:center;padding:8px 2px;font-size:16px;font-weight:700}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:center}
 th,td:nth-child(2){text-align:left}
@@ -124,10 +126,9 @@ th,td:nth-child(2){text-align:left}
     <h3 style="margin:0">輸入座位</h3>
     <button class="ghost" onclick="$('photoDlg').classList.add('hidden')">關閉</button>
   </div>
-  <p class="muted">每行一列，座號用空格分開，空位填 -。目前的座位已先填好，直接修改座號即可。</p>
-  <label>座位表（每行一列）</label>
-  <textarea id="photoText" rows="8"></textarea>
-  <div class="bar"><button onclick="applySeats()">套用座位</button></div>
+  <p class="muted">在每一格輸入座號（兩位數）。空格代表空位。按「儲存」時會檢查有沒有重複或不在名單的座號。</p>
+  <div id="seatGrid" class="seatgrid"></div>
+  <div class="bar"><button onclick="saveSeatInputs()">儲存</button></div>
 </div>
 
 <!-- 統計 -->
@@ -461,13 +462,60 @@ async function saveClass() {
 function openPhotoDlg() {
   const c = classes.find(x => x.id === $('cls').value);
   if (!c) return alert('請先選擇班級');
-  // 先把目前的座位填進文字框，方便直接修改
-  const grid = Array.from({ length: c.rows }, () => Array(c.cols).fill('-'));
+  // 每一格做成一個輸入框，已有座號的先填好
+  const cur = Array.from({ length: c.rows }, () => Array(c.cols).fill(''));
   roster.forEach(s => {
-    if (s.r != null && s.r < c.rows && s.c < c.cols) grid[s.r][s.c] = String(s.id).padStart(2, '0');
+    if (s.r != null && s.r < c.rows && s.c < c.cols) cur[s.r][s.c] = String(s.id).padStart(2, '0');
   });
-  $('photoText').value = grid.map(row => row.join(' ')).join('\n');
+  const box = $('seatGrid');
+  box.style.gridTemplateColumns = `repeat(${c.cols}, 1fr)`;
+  box.innerHTML = '';
+  for (let r = 0; r < c.rows; r++) {
+    for (let k = 0; k < c.cols; k++) {
+      const inp = document.createElement('input');
+      inp.inputMode = 'numeric';
+      inp.maxLength = 2;
+      inp.placeholder = '空';
+      inp.value = cur[r][k];
+      inp.dataset.r = r;
+      inp.dataset.c = k;
+      box.appendChild(inp);
+    }
+  }
+  $('seatMsg') && ($('seatMsg').textContent = '');
   $('photoDlg').classList.remove('hidden');
+}
+
+// 儲存前檢查：座號要在名單內、不能重複；沒有座位的學生會變成未排座位
+async function saveSeatInputs() {
+  const c = classes.find(x => x.id === $('cls').value);
+  if (!c) return;
+  const ids = new Set(roster.map(s => String(s.id)));
+  const seen = new Map(), plan = [], errs = [];
+  document.querySelectorAll('#seatGrid input').forEach(inp => {
+    const v = inp.value.trim();
+    if (!v) return;
+    const no = v.padStart(2, '0');
+    const where = `第 ${+inp.dataset.r + 1} 列第 ${+inp.dataset.c + 1} 欄`;
+    if (!ids.has(no)) return errs.push(`${where}：座號 ${v} 不在名單內`);
+    if (seen.has(no)) return errs.push(`座號 ${no} 重複：${seen.get(no)} 和 ${where}`);
+    seen.set(no, where);
+    plan.push({ id: no, r: +inp.dataset.r, c: +inp.dataset.c });
+  });
+  if (errs.length) return alert('有問題，尚未儲存：\n' + errs.join('\n'));
+  const missing = roster.map(s => String(s.id)).filter(id => !seen.has(id));
+  if (missing.length && !confirm(`還有 ${missing.length} 位學生沒有座位（座號：${missing.join('、')}）。這些學生會變成未排座位，要儲存嗎？`)) return;
+  const ref = db.collection('classes').doc(c.id).collection('students');
+  const bt = db.batch();
+  missing.forEach(id => bt.update(ref.doc(id), { r: null, c: null }));
+  plan.forEach(p => bt.update(ref.doc(p.id), { r: p.r, c: p.c }));
+  try {
+    await bt.commit();
+    $('photoDlg').classList.add('hidden');
+    alert('座位已儲存');
+  } catch (e) {
+    alert('儲存失敗：' + e.message);
+  }
 }
 
 // 先放大並轉成黑白、加強對比，讓手機照片的數字比較好辨識
