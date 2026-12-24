@@ -74,7 +74,7 @@ th,td:nth-child(2){text-align:left}
   <div class="bar row2">
     <button class="ghost" onclick="openClassDlg()">班級設定</button>
     <button class="ghost" onclick="openStats()">統計</button>
-    <button class="ghost" onclick="openPhotoDlg()">拍照換座位</button>
+    <button class="ghost" onclick="openPhotoDlg()">輸入座位</button>
   </div>
   <div class="muted" id="summary" style="padding:0 12px"></div>
   <div id="hint" class="muted" style="padding:0 12px"></div>
@@ -121,14 +121,11 @@ th,td:nth-child(2){text-align:left}
 <!-- 拍照換座位 -->
 <div id="photoDlg" class="sheet hidden">
   <div style="display:flex;justify-content:space-between;align-items:center">
-    <h3 style="margin:0">拍照換座位</h3>
+    <h3 style="margin:0">輸入座位</h3>
     <button class="ghost" onclick="$('photoDlg').classList.add('hidden')">關閉</button>
   </div>
-  <p class="muted">拍一張座位表照片（光線要夠、整張表都在畫面內）。照片只在手機上辨識，不上傳、不保存。</p>
-  <input type="file" id="photoFile" accept="image/*">
-  <div class="bar"><button onclick="recognize()">開始辨識</button></div>
-  <p id="photoStatus" class="muted"></p>
-  <label>辨識結果（每行一列，座號用空格分開；「?」＝未確定，「-」＝空位；可直接修改）</label>
+  <p class="muted">每行一列，座號用空格分開，空位填 -。目前的座位已先填好，直接修改座號即可。</p>
+  <label>座位表（每行一列）</label>
   <textarea id="photoText" rows="8"></textarea>
   <div class="bar"><button onclick="applySeats()">套用座位</button></div>
 </div>
@@ -446,9 +443,14 @@ async function saveClass() {
 
 /* ---------- 拍照換座位 ---------- */
 function openPhotoDlg() {
-  $('photoFile').value = '';
-  $('photoText').value = '';
-  $('photoStatus').textContent = '';
+  const c = classes.find(x => x.id === $('cls').value);
+  if (!c) return alert('請先選擇班級');
+  // 先把目前的座位填進文字框，方便直接修改
+  const grid = Array.from({ length: c.rows }, () => Array(c.cols).fill('-'));
+  roster.forEach(s => {
+    if (s.r != null && s.r < c.rows && s.c < c.cols) grid[s.r][s.c] = String(s.id).padStart(2, '0');
+  });
+  $('photoText').value = grid.map(row => row.join(' ')).join('\n');
   $('photoDlg').classList.remove('hidden');
 }
 
@@ -465,131 +467,40 @@ async function prepImage(file) {
   return cv;
 }
 
-// 座號正規化：去掉點號等符號，並統一成兩位數（例如 "01." → "01"、"7" → "07"）
-function normNo(s) {
-  const d = String(s).replace(/\D/g, '');
-  return d ? String(parseInt(d, 10)).padStart(2, '0') : '';
-}
-// 正規化座號 → 名單的文件 id（找得到對應學生才會收錄）
-function seatKeyMap() {
-  const m = {};
-  roster.forEach(s => { const k = normNo(s.id); if (k) m[k] = s.id; });
-  return m;
-}
-
-// OCR 常把數字誤判成相似字形（O→0、l→1 等）；整個 token 都像數字時才換回來
-function digitsFromToken(t) {
-  const s = String(t).replace(/[.,:：、。]/g, '').trim();
-  if (!/^[0-9OoIl|SBZ]{1,2}$/.test(s)) return null;
-  return s.replace(/[Oo]/g, '0').replace(/[Il|]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
-}
-
-// 找出離 v 最近的中心，回傳索引
-function nearest(v, cents) {
-  let best = 0, bd = Infinity;
-  cents.forEach((c, j) => { const d = Math.abs(v - c); if (d < bd) { bd = d; best = j; } });
-  return best;
-}
-
-// 一維分群（k-means）：把一組座標分成 k 群，回傳排序後的群中心
-function cluster1d(vals, k) {
-  const sorted = [...vals].sort((a, b) => a - b);
-  let cent = Array.from({ length: k }, (_, i) => sorted[Math.min(sorted.length - 1, Math.floor((i + 0.5) * sorted.length / k))]);
-  for (let it = 0; it < 30; it++) {
-    const sum = new Array(k).fill(0), cnt = new Array(k).fill(0);
-    vals.forEach(v => { const j = nearest(v, cent); sum[j] += v; cnt[j]++; });
-    const next = cent.map((c, j) => cnt[j] ? sum[j] / cnt[j] : c);
-    const same = next.every((c, j) => Math.abs(c - cent[j]) < 0.5);
-    cent = next;
-    if (same) break;
-  }
-  return cent.sort((a, b) => a - b);
-}
-
 async function recognize() {
   const f = $('photoFile').files[0];
   if (!f) return alert('請先拍照或選擇照片');
   const c = classes.find(x => x.id === $('cls').value);
   if (!c) return;
-  const R = +c.rows, C = +c.cols, total = R * C;
-  const keyMap = seatKeyMap();
-  const nStu = Object.keys(keyMap).length;
-  if (nStu > total) return alert(`座位只有 ${total} 個，名單有 ${nStu} 人，請先到「班級設定」增加列數或欄數`);
   $('photoStatus').textContent = '辨識中，第一次使用會下載語言資料，比較久，請耐心等候…';
-  let worker = null;
   try {
     const img = await prepImage(f);
-    worker = await Tesseract.createWorker('chi_tra+eng', 1, {
+    const worker = await Tesseract.createWorker('chi_tra+eng', 1, {
       logger: m => { if (m.status === 'recognizing text') $('photoStatus').textContent = '辨識中 ' + Math.round(m.progress * 100) + '%'; }
     });
-    // 第一輪：整張照片找出座號的位置
     await worker.setParameters({ tessedit_pageseg_mode: '11' });
     const { data } = await worker.recognize(img);
-    const best = {};  // 每位學生只留信心度最高的一筆
-    (data.words || []).forEach(w => {
-      const d = digitsFromToken(w.text || '');
-      if (!d) return;
-      const k = normNo(d);
-      if (!keyMap[k]) return;
-      const b = w.bbox, conf = w.confidence || 0;
-      if (!best[k] || conf > best[k].conf) best[k] = { n: k, id: keyMap[k], x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, h: b.y1 - b.y0, conf };
-    });
-    const list = Object.values(best);
-    // 依列數、欄數把座號分到格子
-    const rowPos = list.length ? cluster1d(list.map(x => x.y), R) : Array.from({ length: R }, (_, i) => (i + 0.5) * img.height / R);
-    const colPos = list.length ? cluster1d(list.map(x => x.x), C) : Array.from({ length: C }, (_, j) => (j + 0.5) * img.width / C);
-    const grid = Array.from({ length: R }, () => Array(C).fill(null));
-    list.forEach(it => {
-      const r = nearest(it.y, rowPos), k = nearest(it.x, colPos);
-      if (!grid[r][k] || it.conf > grid[r][k].conf) grid[r][k] = it;
-    });
-    // 第二輪：沒有辨識到的格子，逐格用數字模式再辨識一次
-    const used = new Set(grid.flat().filter(Boolean).map(x => x.id));
-    const cw = C > 1 ? (colPos[C - 1] - colPos[0]) / (C - 1) : img.width;
-    const heights = list.map(x => x.h).sort((a, b) => a - b);
-    const bandH = heights.length ? heights[heights.length >> 1] : img.height / (R * 3);
-    const holes = [];
-    grid.forEach((row, r) => row.forEach((cell, k) => { if (!cell) holes.push([r, k]); }));
-    if (holes.length) {
-      $('photoStatus').textContent = `第二輪：逐格辨識 ${holes.length} 格…`;
-      await worker.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789' });
-      for (const [r, k] of holes) {
-        const sx = Math.max(0, Math.round(colPos[k] - cw * 0.45));
-        const sw = Math.min(img.width - sx, Math.round(cw * 0.9));
-        const sy = Math.max(0, Math.round(rowPos[r] - bandH * 0.9));
-        const sh = Math.min(img.height - sy, Math.round(bandH * 1.8));
-        if (sw <= 0 || sh <= 0) continue;
-        const cv = document.createElement('canvas');
-        cv.width = sw; cv.height = sh;
-        cv.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-        const { data: d2 } = await worker.recognize(cv);
-        const d = digitsFromToken((d2.text || '').replace(/\s+/g, ''));
-        const key = d ? normNo(d) : '';
-        if (key && keyMap[key] && !used.has(keyMap[key])) {
-          grid[r][k] = { n: key, id: keyMap[key], conf: d2.confidence || 0 };
-          used.add(keyMap[key]);
-        }
-      }
-    }
     await worker.terminate();
-    worker = null;
-    // 空位數 = 格子數 − 學生數；未辨識的格子若剛好等於空位數，就自動視為空位（-）
-    const blanks = total - nStu;
-    const flat = grid.flat();
-    const unknown = flat.filter(x => !x).length;
-    const emptyMark = unknown === blanks ? '-' : '?';
-    $('photoText').value = grid.map(row => row.map(cell => cell ? cell.n : emptyMark).join(' ')).join('\n');
-    const missing = Object.keys(keyMap).filter(k => !flat.some(cell => cell && cell.n === k));
-    let msg = `辨識到 ${nStu - missing.length} 人（名單 ${nStu} 人，${R} 列 × ${C} 欄，空位 ${blanks} 格）。`;
-    if (unknown && emptyMark === '-') msg += `${unknown} 格未辨識到座號，已自動視為空位（-）。`;
-    if (unknown && emptyMark === '?') msg += `還有 ${unknown} 格無法確定（標示「?」），請對照照片修改。`;
-    if (missing.length) msg += `尚未找到的座號：${missing.join('、')}。`;
-    msg += '核對後按「套用座位」。';
-    $('photoStatus').textContent = msg;
+    const ids = new Set(roster.map(s => String(s.id)));
+    const items = [];
+    (data.words || []).forEach(w => {
+      const b = w.bbox, h = b.y1 - b.y0;
+      (w.text.match(/\d{1,2}/g) || []).forEach(num => {
+        const n = num.padStart(2, '0');
+        if (ids.has(n)) items.push({ n, x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, h });
+      });
+    });
+    items.sort((a, b) => a.y - b.y);
+    const rowsArr = [];
+    items.forEach(it => {
+      const last = rowsArr[rowsArr.length - 1];
+      if (last && Math.abs(last.y - it.y) < it.h * 0.8) last.items.push(it);
+      else rowsArr.push({ y: it.y, items: [it] });
+    });
+    $('photoText').value = rowsArr.map(r => r.items.sort((a, b) => a.x - b.x).map(i => i.n).join(' ')).join('\n');
+    $('photoStatus').textContent = `找到 ${rowsArr.length} 列（應為 ${c.rows} 列）。請對照照片核對每個座號，有錯就直接改，再按「套用座位」。`;
   } catch (e) {
     $('photoStatus').textContent = '辨識失敗：' + e.message;
-  } finally {
-    if (worker) await worker.terminate();
   }
 }
 
@@ -597,25 +508,23 @@ async function applySeats() {
   const c = classes.find(x => x.id === $('cls').value);
   if (!c) return;
   const lines = $('photoText').value.split('\n').map(l => l.trim()).filter(Boolean);
-  const keyMap = seatKeyMap();  // 正規化座號 → 名單文件 id
+  const ids = new Set(roster.map(s => String(s.id)));
   const seen = new Set(), plan = [];
   let err = '';
   if (lines.length !== c.rows) err = `共 ${lines.length} 列，應為 ${c.rows} 列`;
   lines.forEach((l, ri) => {
-    const nums = l.split(/\s+/);
+    const nums = l.split(/\s+/).map(x => x === '-' ? '-' : x.padStart(2, '0'));
     if (!err && nums.length !== c.cols) err = `第 ${ri + 1} 列有 ${nums.length} 個座號，應為 ${c.cols} 個`;
-    nums.forEach((x, ci) => {
-      if (x === '-') return;  // 空位
-      if (!err && x === '?') { err = `第 ${ri + 1} 列第 ${ci + 1} 格還沒確定，請對照照片修改`; return; }
-      const n = normNo(x);
-      if (!err && !keyMap[n]) err = `座號 ${x} 不在名單裡`;
+    nums.forEach((n, ci) => {
+      if (n === '-') return;  // 空位
+      if (!err && !ids.has(n)) err = `座號 ${n} 不在名單裡`;
       if (!err && seen.has(n)) err = `座號 ${n} 重複出現`;
       seen.add(n);
-      if (keyMap[n]) plan.push({ id: keyMap[n], r: ri, c: ci });
+      plan.push({ id: n, r: ri, c: ci });
     });
   });
   if (!err) {
-    const missing = Object.keys(keyMap).filter(k => !seen.has(k));
+    const missing = [...ids].filter(id => !seen.has(id));
     if (missing.length) err = `缺少座號：${missing.join('、')}`;
   }
   if (err) return alert(err);
